@@ -1,0 +1,50 @@
+---
+# Pushes SoT config to the router, removing any config not defined in the SoT
+- name: Remediate config drift from Source of Truth
+  hosts: "{{ rtr }}"
+  gather_facts: false
+  vars:
+    sot_repo: "https://github.com/mogreen1/ascode.git"
+    sot_dir: /tmp/ascode
+
+  tasks:
+    # Pull the latest Source of Truth definitions from the git repo
+    - name: Clone SoT repo
+      ansible.builtin.git:
+        repo: "{{ sot_repo }}"
+        dest: "{{ sot_dir }}"
+        force: true
+      connection: local
+      delegate_to: localhost
+      run_once: true
+
+    - name: Load SoT variables
+      ansible.builtin.include_vars:
+        file: "{{ sot_dir }}/snmp.yml"
+      run_once: true
+
+    # state:overridden removes anything on the router not in the SoT and adds anything missing
+    - name: Push SNMP config from SoT
+      cisco.ios.ios_snmp_server:
+        config:
+          communities: "{{ snmp_server.communities }}"
+        state: overridden
+      register: snmp_result
+
+    - name: Push logging config from SoT
+      cisco.ios.ios_logging_global:
+        config:
+          hosts: "{{ logging_global.hosts }}"
+        state: overridden
+      register: logging_result
+
+    - name: Display changes applied
+      ansible.builtin.debug:
+        msg:
+          - "SNMP changes: {{ snmp_result.commands | default([]) }}"
+          - "Logging changes: {{ logging_result.commands | default([]) }}"
+
+    # Write remediated config to NVRAM
+    - name: Save router config
+      cisco.ios.ios_config:
+        save_when: changed

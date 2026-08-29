@@ -1,0 +1,33 @@
+---
+- name: Rules with kafka as source
+  hosts: all
+  sources:
+    # Consume telemetry events from Kafka topic populated by Telegraf gRPC collector
+    - ansible.eda.kafka:
+        topic: network
+        host: dgkafkanew.shadowman.dev
+        port: 19092
+
+  rules:
+    # Triggered by yang-notif-native interface state-change events
+    - name: Fix Down Port
+      condition: event.body.fields.new_state == "interface-notif-state-down"
+      action:
+        run_job_template:
+          name: "cisco-eda"
+          organization: Networking
+          job_args:
+            extra_vars:
+              interface: "{{ event.body.fields.if_name }}"
+              rtr: "{{ event.body.fields.host_name }}"
+
+    # Triggered by yang-push on-change events when router config changes
+    - name: Config Change Detected
+      condition: event.body.name == "Cisco-IOS-XE-native:native"
+      action:
+        run_workflow_template:
+          name: "cisco-config-change"
+          organization: Networking
+          job_args:
+            extra_vars:
+              rtr: "{{ event.body.tags.source }}"

@@ -1,0 +1,82 @@
+---
+- name: Diff running config against Source of Truth
+  hosts: "{{ rtr }}"
+  gather_facts: false
+  vars:
+    sot_repo: "https://github.com/mogreen1/ascode.git"
+    sot_dir: /tmp/ascode
+
+  tasks:
+    # Pull the latest Source of Truth definitions from the git repo
+    - name: Clone SoT repo
+      ansible.builtin.git:
+        repo: "{{ sot_repo }}"
+        dest: "{{ sot_dir }}"
+        force: true
+      connection: local
+      delegate_to: localhost
+      run_once: true
+
+    # Load the expected config values defined in the SoT
+    - name: Load SoT variables
+      ansible.builtin.include_vars:
+        file: "{{ sot_dir }}/snmp.yml"
+      run_once: true
+
+    # Use resource module with state:gathered to read current config without making changes
+    - name: Gather current SNMP config
+      cisco.ios.ios_snmp_server:
+        state: gathered
+      register: snmp_current
+
+    - name: Gather current logging config
+      cisco.ios.ios_logging_global:
+        state: gathered
+      register: logging_current
+
+    # Use the difference filter to find items on the router that are NOT in the SoT
+    - name: Find SNMP communities not in SoT
+      ansible.builtin.set_fact:
+        snmp_drift: "{{ snmp_current.gathered.communities | default([]) | difference(snmp_server.communities | default([])) }}"
+
+    - name: Find logging hosts not in SoT
+      ansible.builtin.set_fact:
+        logging_drift: "{{ logging_current.gathered.hosts | default([]) | difference(logging_global.hosts | default([])) }}"
+
+    # Build a human-readable drift report; only includes sections where drift exists
+    - name: Build drift report
+      ansible.builtin.set_fact:
+        has_drift: "{{ (snmp_drift | length > 0) or (logging_drift | length > 0) }}"
+        drift_report: |
+          {% if (snmp_drift | length > 0) or (logging_drift | length > 0) %}
+          Config drift detected on {{ inventory_hostname }}
+          Time: {{ now(utc=true) }}
+
+          Here is the config that has drifted:
+          {% if snmp_drift | length > 0 %}
+
+          SNMP Communities (not in SoT):
+          {{ snmp_drift | to_nice_yaml | indent(4, first=true) }}
+          {% endif %}
+          {% if logging_drift | length > 0 %}
+
+          Logging Hosts (not in SoT):
+          {{ logging_drift | to_nice_yaml | indent(4, first=true) }}
+          {% endif %}
+          {% else %}
+          No config drift detected on {{ inventory_hostname }}.
+          {% endif %}
+
+    - name: Display drift report
+      ansible.builtin.debug:
+        var: drift_report
+
+    # Pass drift data to the next node in the AAP workflow via set_stats
+    - name: Pass drift data to next workflow node
+      ansible.builtin.set_stats:
+        data:
+          has_drift: "{{ has_drift }}"
+          drift_report: "{{ drift_report }}"
+          rtr: "{{ rtr }}"
+        per_host: false
+      delegate_to: localhost

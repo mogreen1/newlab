@@ -1,0 +1,29 @@
+---
+# Works with both use cases - references either incident number or change request number
+- name: Send email notification
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # Send an email with drift details and ticket reference
+    # Includes a SNOW approval link when triggered by a change request
+    - name: Send incident e-mail
+      community.general.mail:
+        host: "{{ EMAIL_HOST }}"
+        username: "{{ EMAIL_USERNAME }}"
+        password: "{{ EMAIL_PASSWORD }}"
+        port: "{{ EMAIL_PORT }}"
+        subject: "Config drift detected on {{ rtr }} - {{ incident_number | default(request.record.number) }}"
+        body: |
+          A configuration drift has been detected.
+
+          Ticket: {{ incident_number | default(request.record.number) }}
+          Router: {{ rtr }}
+
+          {{ drift_report }}
+
+          {% if request is defined %}
+          Approve the change request here: {{ SN_HOST }}nav_to.do?uri=change_request.do?sysparm_query=number={{ request.record.number }}
+          {% endif %}
+        from: tower@shadowman.dev
+        to: "{{ to_email }}"

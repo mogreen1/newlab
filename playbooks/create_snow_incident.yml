@@ -1,0 +1,30 @@
+---
+# Use Case 1: Create a SNOW incident for config drift (non-SoT users)
+- name: Create ServiceNow Incident for config drift
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # Open an incident with the drift report in the description
+    - name: Create ServiceNow Incident
+      servicenow.itsm.incident:
+        state: new
+        short_description: "Config drift detected on {{ rtr }}"
+        description: "{{ drift_report }}"
+        impact: medium
+        urgency: medium
+        caller: admin
+      register: incident
+
+    - name: Display incident number
+      ansible.builtin.debug:
+        msg: "Created incident {{ incident.record.number }}"
+
+    # Pass incident number downstream so email notification can reference it
+    - name: Pass incident data to next workflow node
+      ansible.builtin.set_stats:
+        data:
+          incident_number: "{{ incident.record.number }}"
+          drift_report: "{{ drift_report }}"
+          rtr: "{{ rtr }}"
+        per_host: false

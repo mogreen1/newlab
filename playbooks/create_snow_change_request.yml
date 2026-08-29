@@ -1,0 +1,32 @@
+---
+# Use Case 2: Create a SNOW change request for config drift (SoT users with approval/remediation)
+- name: Create ServiceNow Change Request for config drift
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # Open a normal change request and assign it to the CAB for approval
+    - name: Create ServiceNow Change Request
+      servicenow.itsm.change_request:
+        type: normal
+        short_description: "Config drift detected on {{ rtr }}"
+        description: "{{ drift_report }}"
+        priority: high
+        risk: moderate
+        impact: low
+        assignment_group: "CAB Approval"
+        state: assess
+      register: request
+
+    - name: Display change request number
+      ansible.builtin.debug:
+        msg: "Created change request {{ request.record.number }}"
+
+    # Pass the full request object so downstream nodes can check approval status
+    - name: Pass request data to next workflow node
+      ansible.builtin.set_stats:
+        data:
+          request: "{{ request }}"
+          drift_report: "{{ drift_report }}"
+          rtr: "{{ rtr }}"
+        per_host: false

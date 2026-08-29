@@ -1,0 +1,30 @@
+---
+# Polls SNOW until the change request is approved; future improvement is to use ServiceNow EDA spoke
+- name: Wait for Change Request approval
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # Poll the CR status every 10 seconds until it reaches "scheduled" (approved) state
+    - name: Wait for Change Request approval
+      servicenow.itsm.change_request_info:
+        number: "{{ request.record.number }}"
+      until: change_request_status.records[0].state == "scheduled"
+      retries: 50
+      delay: 10
+      register: change_request_status
+
+    # Move the CR to implement state so remediation can proceed
+    - name: Update Change Request to implement
+      servicenow.itsm.change_request:
+        state: implement
+        number: "{{ request.record.number }}"
+        assignment_group: "CAB Approval"
+
+    # Pass data forward for the remediation playbook
+    - name: Pass data to next workflow node
+      ansible.builtin.set_stats:
+        data:
+          request: "{{ request }}"
+          rtr: "{{ rtr }}"
+        per_host: false
