@@ -26,4 +26,4 @@
           Approve the change request here: {{ lookup('env', 'SN_HOST') }}nav_to.do?uri=change_request.do?sysparm_query=number={{ request.record.number }}
           {% endif %}
         from: tower@shadowman.dev
-        to: "{{ to_email }}"
+        to: "{{ to_emails.split(',') }}"
