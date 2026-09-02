@@ -65,6 +65,7 @@
           {% endif %}
           {% else %}
           No config drift detected on {{ inventory_hostname }}.
+          Note: Since no drift was detected, the workflow job template will show a failed result.
           {% endif %}
 
     - name: Display drift report
@@ -84,5 +85,5 @@
     # Fail the playbook if no drift found so the workflow stops here
     - name: Stop workflow if no drift
       ansible.builtin.fail:
-        msg: "No config drift detected on {{ inventory_hostname }}"
+        msg: "No config drift detected on {{ inventory_hostname }}. Note: Since no drift was detected, the workflow job template will show a failed result."
       when: not has_drift | bool
