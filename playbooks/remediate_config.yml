@@ -43,8 +43,3 @@
         msg:
           - "SNMP changes: {{ snmp_result.commands | default([]) }}"
           - "Logging changes: {{ logging_result.commands | default([]) }}"
-
-    # Write remediated config to NVRAM
-    - name: Save router config
-      cisco.ios.ios_config:
-        save_when: changed
