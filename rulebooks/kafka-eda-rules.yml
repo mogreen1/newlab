@@ -26,7 +26,7 @@
       condition: event.body.name == "Cisco-IOS-XE-native:native"
       action:
         run_workflow_template:
-          name: "cisco-config-change"
+          name: "dgreen-config-change-with-kafka"
           organization: Networking
           job_args:
             extra_vars:
