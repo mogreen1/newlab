@@ -43,6 +43,25 @@
       ansible.builtin.set_fact:
         logging_drift: "{{ logging_current.gathered.hosts | default([]) | difference(logging_global.hosts | default([])) }}"
 
+    # Dry run remediation to see what commands would be executed
+    - name: Check SNMP remediation commands
+      cisco.ios.ios_snmp_server:
+        config:
+          communities: "{{ snmp_server.communities }}"
+        state: overridden
+      check_mode: true
+      register: snmp_check
+      when: (snmp_current.gathered.communities | default([]) | difference(snmp_server.communities | default([]))) | length > 0
+
+    - name: Check logging remediation commands
+      cisco.ios.ios_logging_global:
+        config:
+          hosts: "{{ logging_global.hosts }}"
+        state: overridden
+      check_mode: true
+      register: logging_check
+      when: (logging_current.gathered.hosts | default([]) | difference(logging_global.hosts | default([]))) | length > 0
+
     # Build a human-readable drift report; only includes sections where drift exists
     - name: Build drift report
       ansible.builtin.set_fact:
@@ -63,6 +82,11 @@
           Logging Hosts (not in SoT):
           {{ logging_drift | to_nice_yaml | indent(4, first=true) }}
           {% endif %}
+
+          Here are the commands that will remediate the config drift:
+          {% for cmd in (snmp_check.commands | default([])) + (logging_check.commands | default([])) %}
+            {{ cmd }}
+          {% endfor %}
           {% else %}
           No config drift detected on {{ inventory_hostname }}.
           Note: Since no drift was detected, the workflow job template will show a failed result.
