@@ -80,3 +80,9 @@
           rtr: "{{ rtr }}"
         per_host: false
       delegate_to: localhost
+
+    # Fail the playbook if no drift found so the workflow stops here
+    - name: Stop workflow if no drift
+      ansible.builtin.fail:
+        msg: "No config drift detected on {{ inventory_hostname }}"
+      when: not has_drift | bool
