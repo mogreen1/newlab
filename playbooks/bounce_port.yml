@@ -1,0 +1,79 @@
+---
+# bounce_port.yml - Bounce (shut/no shut) one or more interfaces
+#
+# AAP Survey / Extra Variables:
+#   target_hosts - Host/group to target (default: cisco_sw1)
+#   interfaces   - Interface(s), comma-separated (e.g. "GigabitEthernet0/1" or "Gi0/1,Gi0/2")
+
+- name: Bounce Switchport Interfaces
+  hosts: "{{ target_hosts | default('cisco_sw1') }}"
+  gather_facts: false
+
+  vars:
+    # Split comma-separated survey input into a list
+    interface_list: "{{ interfaces.split(',') | map('trim') | select | list }}"
+    # Protected interfaces that must never be modified (e.g. uplinks)
+    protected_interfaces:
+      - GigabitEthernet0/0
+      - g0/0
+      - Gi0/0
+      - gi0/0
+
+  tasks:
+    # ---- Input Validation ----
+
+    # Ensure interfaces variable is provided
+    - name: Validate interfaces are provided
+      ansible.builtin.assert:
+        that:
+          - interfaces is defined and interfaces | length > 0
+        fail_msg: "interfaces is required (e.g. 'GigabitEthernet0/1' or 'Gi0/1,Gi0/2')."
+        quiet: true
+
+    # Fail the play if any requested interface is a protected uplink
+    - name: Block changes to protected interfaces
+      ansible.builtin.assert:
+        that:
+          - item | lower not in protected_interfaces | map('lower') | list
+        fail_msg: "{{ item }} is a protected interface (uplink) and cannot be bounced."
+        quiet: true
+      loop: "{{ interface_list }}"
+
+    # ---- Shut ----
+
+    # Disable the interface(s)
+    - name: Shut down interfaces
+      cisco.ios.ios_interfaces:
+        config:
+          - name: "{{ item }}"
+            enabled: false
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> shutdown"
+
+    - name: Report interfaces shut down
+      ansible.builtin.debug:
+        msg: "{{ interface_list | join(', ') }} shut down - pausing 5 seconds before bringing back up"
+
+    # Brief pause to allow the link to fully drop before re-enabling
+    - name: Pause before re-enabling interfaces
+      ansible.builtin.pause:
+        seconds: 5
+
+    # ---- No Shut ----
+
+    # Re-enable the interface(s)
+    - name: Bring interfaces back up
+      cisco.ios.ios_interfaces:
+        config:
+          - name: "{{ item }}"
+            enabled: true
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> no shutdown"
+
+    - name: Report bounce complete
+      ansible.builtin.debug:
+        msg: "Bounce complete - {{ interface_list | join(', ') }} back up"

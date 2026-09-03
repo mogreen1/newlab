@@ -1,0 +1,205 @@
+---
+# configure_vlans.yml - Create VLANs and optionally assign to switchports
+#
+# AAP Survey / Extra Variables:
+#   target_hosts      - Host/group to target (default: cisco_sw1)
+#   vlan_ids          - VLAN ID(s), comma-separated (e.g. "100" or "100,200,300")
+#   vlan_names        - VLAN name(s), comma-separated, positionally matched to vlan_ids
+#   interfaces        - Interface(s), comma-separated (optional, e.g. "GigabitEthernet0/1")
+#   switchport_mode   - "access" or "trunk" (required when interfaces provided)
+#   port_vlan         - VLAN to assign to port(s) (required when interfaces provided)
+#   trunk_native_vlan - Native VLAN for trunk mode (optional)
+
+- name: Configure VLANs and Switchport Assignments
+  hosts: "{{ target_hosts | default('cisco_sw1') }}"
+  gather_facts: false
+
+  vars:
+    # Split comma-separated survey inputs into lists
+    vlan_id_list: "{{ vlan_ids.split(',') | map('trim') | list }}"
+    vlan_name_list: "{{ vlan_names.split(',') | map('trim') | list }}"
+    # Use default('') so undefined interfaces safely becomes an empty list
+    interface_list: "{{ (interfaces | default('')).split(',') | map('trim') | select | list }}"
+    # Protected interfaces that must never be modified (e.g. uplinks)
+    protected_interfaces:
+      - GigabitEthernet0/0
+      - g0/0
+      - Gi0/0
+      - gi0/0
+
+  tasks:
+    # ---- Input Validation ----
+
+    # Ensure each VLAN ID has a corresponding name
+    - name: Validate VLAN IDs and names have matching counts
+      ansible.builtin.assert:
+        that:
+          - vlan_id_list | length == vlan_name_list | length
+        fail_msg: >-
+          Mismatch: {{ vlan_id_list | length }} VLAN ID(s) provided but
+          {{ vlan_name_list | length }} VLAN name(s). These must match.
+        quiet: true
+
+    # Require switchport_mode when interfaces are specified
+    - name: Validate switchport_mode when interfaces are provided
+      ansible.builtin.assert:
+        that:
+          - switchport_mode is defined
+          - switchport_mode in ['access', 'trunk']
+        fail_msg: "switchport_mode must be 'access' or 'trunk' when interfaces are provided."
+        quiet: true
+      when: interface_list | length > 0
+
+    # Require port_vlan when interfaces are specified
+    - name: Validate port_vlan when interfaces are provided
+      ansible.builtin.assert:
+        that:
+          - port_vlan is defined
+        fail_msg: "port_vlan is required when interfaces are provided."
+        quiet: true
+      when: interface_list | length > 0
+
+    # Fail the play if any requested interface matches a protected uplink
+    - name: Block changes to protected interfaces
+      ansible.builtin.assert:
+        that:
+          - item | lower not in protected_interfaces | map('lower') | list
+        fail_msg: "{{ item }} is a protected interface (uplink) and cannot be modified."
+        quiet: true
+      loop: "{{ interface_list }}"
+      when: interface_list | length > 0
+
+    # ---- VLAN Pre-Check ----
+
+    # Pull the current VLAN table from the device to compare against
+    - name: Gather current VLAN configuration from device
+      cisco.ios.ios_vlans:
+        state: gathered
+      register: vlan_gathered
+
+    # Extract just the VLAN IDs into a flat list for comparison
+    - name: Build list of existing VLAN IDs on device
+      ansible.builtin.set_fact:
+        existing_vlan_ids: "{{ vlan_gathered.gathered | default([]) | map(attribute='vlan_id') | map('int') | list }}"
+
+    # Use set intersection/difference to split requested VLANs into existing vs new
+    - name: Identify which requested VLANs already exist on device
+      ansible.builtin.set_fact:
+        existing_vlans: "{{ vlan_id_list | map('int') | list | intersect(existing_vlan_ids) }}"
+        new_vlans: "{{ vlan_id_list | map('int') | list | difference(existing_vlan_ids) }}"
+
+    # Report any VLANs that were requested but already exist
+    - name: Report VLANs that already exist (changes blocked)
+      ansible.builtin.debug:
+        msg: "VLAN {{ item }} already exists on device - skipping all changes for this VLAN"
+      loop: "{{ existing_vlans }}"
+      when: existing_vlans | length > 0
+
+    - name: Report VLANs that will be created
+      ansible.builtin.debug:
+        msg: "VLAN {{ item }} does not exist - will be created"
+      loop: "{{ new_vlans }}"
+      when: new_vlans | length > 0
+
+    # ---- VLAN Creation (new VLANs only) ----
+
+    # Initialize empty list so the variable always exists
+    - name: Initialize VLAN config list
+      ansible.builtin.set_fact:
+        vlan_config: []
+
+    # Build the module config only for VLANs that don't already exist
+    - name: Build config for new VLANs only
+      ansible.builtin.set_fact:
+        vlan_config: "{{ vlan_config + [{'vlan_id': item.0 | int, 'name': item.1}] }}"
+      loop: "{{ vlan_id_list | zip(vlan_name_list) | list }}"
+      when: item.0 | int in new_vlans
+      loop_control:
+        label: "VLAN {{ item.0 }} ({{ item.1 }})"
+
+    # Push only the new VLANs to the device
+    - name: Create new VLANs on device
+      cisco.ios.ios_vlans:
+        config: "{{ vlan_config }}"
+        state: merged
+      register: vlan_result
+      when: vlan_config | length > 0
+
+    - name: Display VLAN changes applied
+      ansible.builtin.debug:
+        msg: "{{ vlan_result.commands }}"
+      when: vlan_config | length > 0
+
+    - name: Report when all requested VLANs already existed
+      ansible.builtin.debug:
+        msg: "All requested VLANs already exist on device - no VLANs were created"
+      when: vlan_config | length == 0
+
+    # ---- Switchport Assignment (only for newly created VLANs) ----
+
+    # Determine if port_vlan refers to a newly created VLAN or an existing one
+    - name: Check if port_vlan is eligible for port assignment
+      ansible.builtin.set_fact:
+        blocked_port_vlans: "{{ port_vlan.split(',') | map('trim') | map('int') | list | intersect(existing_vlans) }}"
+      when:
+        - interface_list | length > 0
+        - port_vlan is defined
+
+    # Block port assignment if the VLAN already existed on the device
+    - name: Report port assignment blocked for existing VLAN
+      ansible.builtin.debug:
+        msg: >-
+          Port assignment blocked - VLAN(s) {{ blocked_port_vlans | join(', ') }}
+          already existed on device. No switchport changes made.
+      when:
+        - interface_list | length > 0
+        - blocked_port_vlans | default([]) | length > 0
+
+    # Access mode: sets switchport mode access and assigns the VLAN
+    - name: Configure switchports in access mode
+      cisco.ios.ios_l2_interfaces:
+        config:
+          - name: "{{ item }}"
+            mode: access
+            access:
+              vlan: "{{ port_vlan | int }}"
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> access VLAN {{ port_vlan }}"
+      register: access_result
+      when:
+        - interface_list | length > 0
+        - blocked_port_vlans | default([]) | length == 0
+        - switchport_mode == 'access'
+
+    # Trunk mode: sets switchport mode trunk with allowed VLANs
+    - name: Configure switchports in trunk mode
+      cisco.ios.ios_l2_interfaces:
+        config:
+          - name: "{{ item }}"
+            mode: trunk
+            trunk:
+              allowed_vlans: "{{ port_vlan.split(',') | map('trim') | list }}"
+              native_vlan: "{{ trunk_native_vlan | default(omit) }}"
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> trunk (VLANs: {{ port_vlan }})"
+      register: trunk_result
+      when:
+        - interface_list | length > 0
+        - blocked_port_vlans | default([]) | length == 0
+        - switchport_mode == 'trunk'
+
+    - name: Display switchport changes applied
+      ansible.builtin.debug:
+        msg: "{{ item.commands }}"
+      loop: "{{ (access_result.results | default([])) + (trunk_result.results | default([])) }}"
+      loop_control:
+        label: "switchport changes"
+      when:
+        - interface_list | length > 0
+        - blocked_port_vlans | default([]) | length == 0
+        - item.commands is defined
+

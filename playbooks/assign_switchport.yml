@@ -1,0 +1,112 @@
+---
+# assign_switchport.yml - Assign port(s) to a pre-existing VLAN
+#
+# AAP Survey / Extra Variables:
+#   target_hosts      - Host/group to target (default: cisco_sw1)
+#   interfaces        - Interface(s), comma-separated (e.g. "GigabitEthernet0/1" or "Gi0/1,Gi0/2")
+#   switchport_mode   - "access" or "trunk"
+#   port_vlan         - VLAN to assign to port(s) (must already exist on device)
+#   trunk_native_vlan - Native VLAN for trunk mode (optional)
+
+- name: Assign Switchports to Existing VLAN
+  hosts: "{{ target_hosts | default('cisco_sw1') }}"
+  gather_facts: false
+
+  vars:
+    # Split comma-separated survey input into a list
+    interface_list: "{{ interfaces.split(',') | map('trim') | select | list }}"
+    # Protected interfaces that must never be modified (e.g. uplinks)
+    protected_interfaces:
+      - GigabitEthernet0/0
+      - g0/0
+      - Gi0/0
+      - gi0/0
+
+  tasks:
+    # ---- Input Validation ----
+
+    # Ensure required variables are provided
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - interfaces is defined and interfaces | length > 0
+          - switchport_mode is defined
+          - switchport_mode in ['access', 'trunk']
+          - port_vlan is defined
+        fail_msg: "interfaces, switchport_mode (access/trunk), and port_vlan are all required."
+        quiet: true
+
+    # Fail the play if any requested interface is a protected uplink
+    - name: Block changes to protected interfaces
+      ansible.builtin.assert:
+        that:
+          - item | lower not in protected_interfaces | map('lower') | list
+        fail_msg: "{{ item }} is a protected interface (uplink) and cannot be modified."
+        quiet: true
+      loop: "{{ interface_list }}"
+
+    # ---- VLAN Pre-Check ----
+
+    # Pull the current VLAN table to verify the target VLAN exists
+    - name: Gather current VLAN configuration from device
+      cisco.ios.ios_vlans:
+        state: gathered
+      register: vlan_gathered
+
+    # Extract existing VLAN IDs for comparison
+    - name: Build list of existing VLAN IDs on device
+      ansible.builtin.set_fact:
+        existing_vlan_ids: "{{ vlan_gathered.gathered | default([]) | map(attribute='vlan_id') | map('int') | list }}"
+
+    # Fail if the VLAN doesn't exist -- this playbook only assigns to existing VLANs
+    - name: Verify VLAN exists on device before assigning ports
+      ansible.builtin.assert:
+        that:
+          - port_vlan | int in existing_vlan_ids
+        fail_msg: "VLAN {{ port_vlan }} does not exist on device. Create it first with configure_vlans.yml."
+        quiet: true
+
+    - name: Report VLAN found on device
+      ansible.builtin.debug:
+        msg: "VLAN {{ port_vlan }} exists on device - proceeding with port assignment"
+
+    # ---- Switchport Assignment ----
+
+    # Access mode: sets switchport mode access and assigns the VLAN
+    - name: Configure switchports in access mode
+      cisco.ios.ios_l2_interfaces:
+        config:
+          - name: "{{ item }}"
+            mode: access
+            access:
+              vlan: "{{ port_vlan | int }}"
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> access VLAN {{ port_vlan }}"
+      register: access_result
+      when: switchport_mode == 'access'
+
+    # Trunk mode: sets switchport mode trunk with allowed VLANs
+    - name: Configure switchports in trunk mode
+      cisco.ios.ios_l2_interfaces:
+        config:
+          - name: "{{ item }}"
+            mode: trunk
+            trunk:
+              allowed_vlans: "{{ port_vlan.split(',') | map('trim') | list }}"
+              native_vlan: "{{ trunk_native_vlan | default(omit) }}"
+        state: merged
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> trunk (VLANs: {{ port_vlan }})"
+      register: trunk_result
+      when: switchport_mode == 'trunk'
+
+    - name: Display switchport changes applied
+      ansible.builtin.debug:
+        msg: "{{ item.commands }}"
+      loop: "{{ (access_result.results | default([])) + (trunk_result.results | default([])) }}"
+      loop_control:
+        label: "switchport changes"
+      when: item.commands is defined
