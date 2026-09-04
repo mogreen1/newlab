@@ -20,12 +20,9 @@
     vlan_name_list: "{{ vlan_names.split(',') | map('trim') | list }}"
     # Use default('') so undefined interfaces safely becomes an empty list
     interface_list: "{{ (interfaces | default('')).split(',') | map('trim') | select | list }}"
-    # Protected interfaces that must never be modified (e.g. uplinks)
-    protected_interfaces:
-      - GigabitEthernet0/0
-      - g0/0
-      - Gi0/0
-      - gi0/0
+    # Protected port numbers that must never be modified (e.g. uplinks)
+    protected_ports:
+      - "0/0"
 
   tasks:
     # ---- Input Validation ----
@@ -59,11 +56,12 @@
         quiet: true
       when: interface_list | length > 0
 
-    # Fail the play if any requested interface matches a protected uplink
+    # Check if the interface type is any abbreviation of "gigabitethernet" and the port is protected
     - name: Block changes to protected interfaces
       ansible.builtin.assert:
         that:
-          - item | lower not in protected_interfaces | map('lower') | list
+          - not ('gigabitethernet'.startswith(item | lower | regex_replace('[0-9/]+$', '')) and
+                (item | lower | regex_replace('^[a-z]*', '')) in protected_ports)
         fail_msg: "{{ item }} is a protected interface (uplink) and cannot be modified."
         quiet: true
       loop: "{{ interface_list }}"
