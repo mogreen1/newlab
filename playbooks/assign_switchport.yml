@@ -70,6 +70,15 @@
 
     # ---- Switchport Assignment ----
 
+    # Reset interface to factory defaults before applying new config
+    - name: Default interface configuration
+      cisco.ios.ios_config:
+        lines:
+          - "default interface {{ item }}"
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> default"
+
     # Access mode: sets switchport mode access and assigns the VLAN
     - name: Configure switchports in access mode
       cisco.ios.ios_l2_interfaces:
@@ -84,6 +93,17 @@
         label: "{{ item }} -> access VLAN {{ port_vlan }}"
       register: access_result
       when: switchport_mode == 'access'
+
+    # Required before setting trunk mode on switches that support multiple encapsulations
+    - name: Set trunk encapsulation to dot1q
+      cisco.ios.ios_config:
+        lines:
+          - switchport trunk encapsulation dot1q
+        parents: "interface {{ item }}"
+      loop: "{{ interface_list }}"
+      loop_control:
+        label: "{{ item }} -> dot1q encapsulation"
+      when: switchport_mode == 'trunk'
 
     # Trunk mode: sets switchport mode trunk with allowed VLANs
     - name: Configure switchports in trunk mode
