@@ -1,0 +1,16 @@
+---
+  - name: Playbook to send show commands to router
+    hosts: cisco_sw1
+    gather_facts: no
+
+    tasks:
+      - name: Use Command Module
+        cisco.ios.ios_command:
+          commands: "{{ user_command_input | default('show IP interface brief') }}"
+        register: user_command_output
+
+      - name: Use Debug Module
+        ansible.builtin.debug:
+          msg: "{{ user_command_output }}"
+
+
