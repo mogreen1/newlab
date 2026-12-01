@@ -1,0 +1,25 @@
+---
+# get_running_config.yml - Display the running configuration of Cisco IOS devices
+#
+# The job template uses a privilege 15 credential (required to read the
+# full config). It stays read-only because the command is hardcoded here
+# and the survey accepts no command input.
+#
+# AAP Survey / Extra Variables:
+#   target_hosts - Host/group to target (default: cisco)
+
+- name: Get Running Config
+  hosts: "{{ target_hosts | default('cisco') }}"
+  gather_facts: false
+
+  tasks:
+    # Pull the full running config - the only command this playbook can run
+    - name: Get running config
+      cisco.ios.ios_command:
+        commands: show running-config
+      register: running_config
+
+    # Print the config line by line in the job log
+    - name: Display running config
+      ansible.builtin.debug:
+        var: running_config.stdout_lines[0]

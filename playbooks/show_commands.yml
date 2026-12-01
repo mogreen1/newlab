@@ -1,0 +1,32 @@
+---
+# show_commands.yml - Run read-only show commands on Cisco IOS devices
+#
+# Intended for troubleshooting by helpdesk staff or an AI agent via AAP.
+# Safety comes from the device account, not the playbook: the job template
+# uses the netops_ro credential (privilege 2), so the device rejects
+# anything beyond basic show commands (and show logging).
+#
+# AAP Survey / Extra Variables:
+#   target_hosts  - Host/group to target (default: cisco)
+#   show_commands - Show command(s), comma-separated
+#                   (e.g. "show ip interface brief, show ip bgp summary")
+
+- name: Run Show Commands
+  hosts: "{{ target_hosts | default('cisco') }}"
+  gather_facts: false
+
+  vars:
+    # Split comma-separated survey input into a clean list of commands
+    command_list: "{{ show_commands.split(',') | map('trim') | select | list }}"
+
+  tasks:
+    # Run every requested command on the device in one session
+    - name: Run show commands
+      cisco.ios.ios_command:
+        commands: "{{ command_list }}"
+      register: show_output
+
+    # Pair each command with its output so results are easy to read in the job log
+    - name: Display command output
+      ansible.builtin.debug:
+        msg: "{{ dict(command_list | zip(show_output.stdout_lines)) }}"
