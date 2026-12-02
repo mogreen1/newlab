@@ -1,32 +1,32 @@
 ---
-# show_commands.yml - Run read-only show commands on Cisco IOS devices
+# read_only_commands.yml - Run read-only commands on Cisco IOS devices
 #
 # Intended for troubleshooting by helpdesk staff or an AI agent via AAP.
 # Safety comes from the device account, not the playbook: the job template
 # uses the netops_ro credential (privilege 2), so the device rejects
-# anything beyond basic show commands (and show logging).
+# anything beyond basic show commands, show logging, ping and traceroute.
 #
 # AAP Survey / Extra Variables:
-#   target_hosts  - Host/group to target (default: cisco)
-#   show_commands - Show command(s), comma-separated
-#                   (e.g. "show ip interface brief, show ip bgp summary")
+#   target_hosts       - Host/group to target (default: cisco)
+#   read_only_commands - Read-only command(s), comma-separated
+#                        (e.g. "show ip interface brief, show ip bgp summary, ping 2.2.2.2")
 
-- name: Run Show Commands
+- name: Run Read-Only Commands
   hosts: "{{ target_hosts | default('cisco') }}"
   gather_facts: false
 
   vars:
     # Split comma-separated survey input into a clean list of commands
-    command_list: "{{ show_commands.split(',') | map('trim') | select | list }}"
+    command_list: "{{ read_only_commands.split(',') | map('trim') | select | list }}"
 
   tasks:
     # Run every requested command on the device in one session
-    - name: Run show commands
+    - name: Run read-only commands
       cisco.ios.ios_command:
         commands: "{{ command_list }}"
-      register: show_output
+      register: command_output
 
     # Pair each command with its output so results are easy to read in the job log
     - name: Display command output
       ansible.builtin.debug:
-        msg: "{{ dict(command_list | zip(show_output.stdout_lines)) }}"
+        msg: "{{ dict(command_list | zip(command_output.stdout_lines)) }}"
